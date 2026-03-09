@@ -1,0 +1,191 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id        String   @id @default(cuid())
+  username  String   @unique
+  password  String
+  role      String   // "staff" | "shift_lead" | "owner"
+  name      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  shiftSessionsOut    ShiftSession[] @relation("OutgoingStaff")
+  shiftSessionsIn     ShiftSession[] @relation("IncomingStaff")
+  auditLogs           AuditLog[]
+  dnrEntries          DNREntry[]     @relation("AddedBy")
+  dnrRemovals         DNREntry[]     @relation("RemovedBy")
+  maintenanceFlags    MaintenanceFlag[] @relation("CreatedBy")
+  maintenanceClears   MaintenanceFlag[] @relation("ClearedBy")
+  transactions        Transaction[]
+  housekeepingUpdates HousekeepingTask[]
+}
+
+model Room {
+  id           String   @id @default(cuid())
+  number       String   @unique
+  bedType      String   // "Single" | "Double" | "Queen" | "King" | "Twin"
+  maxOccupancy Int
+  rate         Float
+  status       String   @default("available") // "available" | "occupied" | "cleaning" | "inspected" | "maintenance" | "checkout_today"
+  notes        String?
+  createdAt    DateTime @default(now())
+
+  reservations     Reservation[]
+  maintenanceFlags MaintenanceFlag[]
+  housekeepingTasks HousekeepingTask[]
+}
+
+model Guest {
+  id           String   @id @default(cuid())
+  fullName     String
+  idNumber     String
+  createdAt    DateTime @default(now())
+
+  reservations Reservation[]
+  consentForms ConsentForm[]
+}
+
+model Reservation {
+  id            String   @id @default(cuid())
+  guestId       String
+  roomId        String
+  checkInDate   DateTime
+  checkOutDate  DateTime
+  nights        Int
+  baseAmount    Float
+  totalAmount   Float
+  status        String   @default("active") // "active" | "checked_out" | "cancelled"
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  guest        Guest         @relation(fields: [guestId], references: [id])
+  room         Room          @relation(fields: [roomId], references: [id])
+  transactions Transaction[]
+  consentForms ConsentForm[]
+  extraCharges ExtraCharge[]
+}
+
+model ExtraCharge {
+  id            String   @id @default(cuid())
+  reservationId String
+  description   String
+  amount        Float
+  addedBy       String
+  createdAt     DateTime @default(now())
+
+  reservation Reservation @relation(fields: [reservationId], references: [id])
+}
+
+model ConsentForm {
+  id            String   @id @default(cuid())
+  reservationId String
+  guestId       String
+  signatureData String   // base64 SVG or canvas data
+  signedAt      DateTime @default(now())
+  ipAddress     String?
+
+  reservation Reservation @relation(fields: [reservationId], references: [id])
+  guest       Guest       @relation(fields: [guestId], references: [id])
+}
+
+model Transaction {
+  id            String   @id @default(cuid())
+  reservationId String?
+  shiftSessionId String?
+  type          String   // "checkin" | "extra_charge" | "refund" | "void"
+  amount        Float
+  method        String   // "cash" | "card"
+  description   String?
+  voidedAt      DateTime?
+  voidReason    String?
+  voidedById    String?
+  loggedById    String
+  createdAt     DateTime @default(now())
+
+  reservation  Reservation?  @relation(fields: [reservationId], references: [id])
+  shiftSession ShiftSession? @relation(fields: [shiftSessionId], references: [id])
+  loggedBy     User          @relation(fields: [loggedById], references: [id])
+}
+
+model DNREntry {
+  id          String   @id @default(cuid())
+  fullName    String
+  idNumber    String
+  reason      String   // "Property Damage" | "Threatening Behavior" | "Non-Payment" | "Disturbance" | "Other"
+  notes       String?
+  addedById   String
+  addedAt     DateTime @default(now())
+  removed     Boolean  @default(false)
+  removedById String?
+  removedAt   DateTime?
+  removalNote String?
+
+  addedBy   User  @relation("AddedBy", fields: [addedById], references: [id])
+  removedBy User? @relation("RemovedBy", fields: [removedById], references: [id])
+}
+
+model ShiftSession {
+  id                String    @id @default(cuid())
+  shiftNumber       Int       // 1, 2, or 3
+  shiftDate         String    // YYYY-MM-DD
+  outgoingStaffId   String?
+  incomingStaffId   String?
+  expectedCash      Float     @default(0)
+  countedCash       Float?
+  droppedCash       Float?
+  discrepancy       Float?
+  status            String    @default("open") // "open" | "counting" | "closed"
+  closeoutStartedAt DateTime?
+  closedAt          DateTime?
+  createdAt         DateTime  @default(now())
+
+  outgoingStaff User?         @relation("OutgoingStaff", fields: [outgoingStaffId], references: [id])
+  incomingStaff User?         @relation("IncomingStaff", fields: [incomingStaffId], references: [id])
+  transactions  Transaction[]
+}
+
+model MaintenanceFlag {
+  id          String    @id @default(cuid())
+  roomId      String
+  description String
+  status      String    @default("open") // "open" | "cleared"
+  createdById String
+  clearedById String?
+  createdAt   DateTime  @default(now())
+  clearedAt   DateTime?
+
+  room      Room  @relation(fields: [roomId], references: [id])
+  createdBy User  @relation("CreatedBy", fields: [createdById], references: [id])
+  clearedBy User? @relation("ClearedBy", fields: [clearedById], references: [id])
+}
+
+model HousekeepingTask {
+  id          String   @id @default(cuid())
+  roomId      String
+  taskDate    String   // YYYY-MM-DD
+  status      String   @default("pending") // "pending" | "in_progress" | "clean" | "inspected"
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  room      Room  @relation(fields: [roomId], references: [id])
+  updatedBy User? @relation(fields: [updatedById], references: [id])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  action    String
+  entity    String
+  entityId  String?
+  userId    String
+  details   String?  // JSON string
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
